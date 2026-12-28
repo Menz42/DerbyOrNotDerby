@@ -1,0 +1,46 @@
+format_version = 7
+id = "dd.enhancement.widescreen"
+version = "1.0.0"
+name = "Ecran large (16:9)"
+author = "Mened"
+description = "Native-wide widescreen for Destruction Derby races: real extra scenery at the sides, HUD at the window edges. Menus, loading screens and movies stay 4:3. Untick it for the original 4:3 picture."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+# Presentation only: no disc overlay, so no disc_sha256 is needed.
+[[target]]
+game_id = "SCES-00008"
+
+[[feature]]
+id = "widescreen"
+name = "Ecran large"
+description = "On by default. Races and the attract replay render wider than 4:3 with real extra scenery at the sides, and the HUD (race points, lap, position, damage) moves to the window edges. Menus, loading screens and movies stay 4:3. Turn it off for the original 4:3 picture. Best on OpenGL."
+group = "Display"
+default_enabled = true
+
+[[option]]
+feature = "widescreen"
+id = "aspect"
+label = "View"
+description = "Fit to Window follows the window from 4:3 upwards (16:9 on a 16:9 screen). Fixed ratios keep their aspect whatever the window shape."
+group = "Display"
+type = "choice"
+default = "Fit"
+
+[[option.choice]]
+value = "Fit"
+label = "Fit to Window"
+
+[[option.choice]]
+value = "16:9"
+label = "16:9"
+
+[[option.choice]]
+value = "21:9"
+label = "21:9"
+
+[[plugin]]
+feature = "widescreen"
+id = "dd.widescreen"
+netplay = "local_view"

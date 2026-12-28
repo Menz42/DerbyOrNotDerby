@@ -1,0 +1,88 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Derby or Not Derby",
+  "repo": "Menz42/DerbyOrNotDerby",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Destruction Derby disc, European version (SCES-00008): pick the .cue file, with its .bin tracks beside it.",
+      "formats": [{ "type": "file", "extensions": ["cue"] }],
+      "check": { "iso9660": "SCES_000.08" },
+      "dumps": [{ "name": "Europe", "size": 17505936, "crc32": "903f6210" }]
+    }
+  ],
+  "prepare": {
+    "program": ["tools/build_game.cmd", "tools/build_game.sh"],
+    "args": ["{input:game}"],
+    "label": "Building the game from your disc",
+    "done": ["{install}/build-release/version.txt"]
+  },
+  "start": {
+    "program": ["DerbyOrNotDerby.exe", "DerbyOrNotDerby"],
+    "args": ["--", "disque={input:game}"],
+    "opens": "game"
+  },
+  "settings": [
+    {
+      "id": "version", "label": "Version", "in": "args",
+      "help": "Enhanced is the new picture and sound, Original is 1995. In game, press O or the left stick to switch.",
+      "choices": [
+        { "label": "Enhanced", "args": ["mode=enhanced"] },
+        { "label": "Original", "args": ["mode=original"] }
+      ]
+    },
+    {
+      "id": "resolution", "label": "Resolution", "in": "args",
+      "help": "Auto adapts to the graphics card to stay at 60 fps.",
+      "choices": [
+        { "label": "Auto (60 fps)", "args": [] },
+        { "label": "720p", "args": ["lignes=720"] },
+        { "label": "900p", "args": ["lignes=900"] },
+        { "label": "1080p", "args": ["lignes=1080"] },
+        { "label": "1440p", "args": ["lignes=1440"] },
+        { "label": "4K", "args": ["lignes=2160"] }
+      ]
+    },
+    {
+      "id": "effects", "label": "Effects", "in": "args",
+      "help": "Shadows, reflections and lighting.",
+      "choices": [
+        { "label": "Auto", "args": [] },
+        { "label": "Fast", "args": ["qualite=1"] },
+        { "label": "Good", "args": ["qualite=2"] },
+        { "label": "Very good", "args": ["qualite=3"] },
+        { "label": "Maximum", "args": ["qualite=4"] }
+      ]
+    },
+    {
+      "id": "display", "label": "Display", "in": "args",
+      "choices": [
+        { "label": "Full screen", "args": [] },
+        { "label": "Window", "args": ["ecran=fenetre"] }
+      ]
+    },
+    {
+      "id": "announcer", "label": "Announcer", "in": "args",
+      "choices": [
+        { "label": "US arena", "args": [] },
+        { "label": "Original voices", "args": ["speaker=origine"] }
+      ]
+    },
+    {
+      "id": "language", "label": "Language", "in": "args",
+      "help": "Messages added by this version. The game's own menus stay in the language of the disc.",
+      "choices": [
+        { "label": "System", "args": [] },
+        { "label": "English", "args": ["langue=en"] },
+        { "label": "Français", "args": ["langue=fr"] }
+      ]
+    }
+  ],
+  "saves": ["{data}/saves"],
+  "folders": { "saves": [{ "path": "{data}/saves" }] },
+  "system": {
+    "minimum": { "os": "Windows 10 or 11, 64-bit, or Linux", "gpu": "Supports Vulkan", "storage": "5 GB" },
+    "notes": "Python 3.11 or newer has to be installed: the game is built from your disc on your PC."
+  }
+}

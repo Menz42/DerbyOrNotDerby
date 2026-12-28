@@ -1,0 +1,24 @@
+format_version = 7
+id = "dd.enhancement.lighting"
+version = "1.0.0"
+name = "Eclairage et reflets"
+author = "Mened"
+description = "Sun, soft shadows and car paint reflections, computed over the original models and textures. Needs the dd_eclairage post-processing chain."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+# Presentation only: no disc overlay, so no disc_sha256 is needed.
+[[target]]
+game_id = "SCES-00008"
+
+[[feature]]
+id = "lighting"
+name = "Eclairage et reflets"
+description = "Sun, soft shadows and car paint reflections, computed over the original models and textures. Needs the dd_eclairage post-processing chain."
+group = "Display"
+default_enabled = true
+
+[[plugin]]
+feature = "lighting"
+id = "dd.lighting"

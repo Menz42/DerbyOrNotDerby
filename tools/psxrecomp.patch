@@ -1,0 +1,363 @@
+diff --git a/cmake/psx_execution_profile.cmake b/cmake/psx_execution_profile.cmake
+index a8816069..ae4c95f8 100644
+--- a/cmake/psx_execution_profile.cmake
++++ b/cmake/psx_execution_profile.cmake
+@@ -14,6 +14,9 @@ endif()
+ function(_psx_execution_text_sha256 path out)
+     file(READ "${path}" _text)
+     string(REPLACE "\r\n" "\n" _text "${_text}")
++    # Lines marked HOST_MIX_ONLY change what the player hears, never guest
++    # state: they do not make an older save state incompatible.
++    string(REGEX REPLACE "[^\n]*HOST_MIX_ONLY[^\n]*\n" "" _text "${_text}")
+     string(SHA256 _hash "${_text}")
+     set(${out} "${_hash}" PARENT_SCOPE)
+ endfunction()
+diff --git a/runtime/check_test_registration.cmake b/runtime/check_test_registration.cmake
+index 52f9afc6..6302b554 100644
+--- a/runtime/check_test_registration.cmake
++++ b/runtime/check_test_registration.cmake
+@@ -43,6 +43,8 @@ set(_PSXRECOMP_TESTREG_DIR "${CMAKE_CURRENT_LIST_DIR}")
+ # Every entry needs a reason. An entry with no reason is a silent orphan with
+ # extra steps, which is the thing this file exists to prevent.
+ set(PSXRECOMP_TESTS_NOT_REGISTERED
++    "test_audited_region_cache.py|local build: not registered upstream yet"
++    "test_debug_transport.py|local build: not registered upstream yet"
+     "test_dma_gpu_native_submission.c|compiled and run at O0/O2 by test_dma_gpu_list_cpu_hold.py, registered as gpu_native_dma_submission_test"
+     "test_overlay_posix.c|built and run by tests/run_overlay_posix_test.sh, which stages the dlopen fixture tree; that script is registered as overlay_posix_test on UNIX"
+     "test_break_guest_vector_report.c|run-report fixture compiled and run by tests/test_break_guest_vector_interp.py with traps.c and crash_trace.c; registered through break_guest_vector_interp_test"
+diff --git a/runtime/include/spu.h b/runtime/include/spu.h
+index 7c95e7d9..23fce07e 100644
+--- a/runtime/include/spu.h
++++ b/runtime/include/spu.h
+@@ -94,6 +94,7 @@ typedef struct SpuGlobalState {
+     uint32_t sweep_main;    /* bit0 = main L in sweep mode, bit1 = main R */
+ } SpuGlobalState;
+ 
++extern uint32_t g_spu_host_mute;   /* bit per voice: silent in the host mix (mods) */
+ void spu_get_voice_state(int voice, SpuVoiceState* out);
+ /* Read-only private slot snapshot. Event voice number is 24 + slot. Invalid
+  * slots/null outputs return 0; a valid inactive slot still returns 1. Neither
+diff --git a/runtime/src/cdrom.c b/runtime/src/cdrom.c
+index 921b6e01..b8803f48 100644
+--- a/runtime/src/cdrom.c
++++ b/runtime/src/cdrom.c
+@@ -318,6 +318,10 @@ static int xa_data_end_pending;
+ /* Red Book CD-DA playback state. One raw audio sector contains exactly 588
+  * stereo frames; at 75 sectors/second this is the SPU's native 44.1 kHz. */
+ #define CDDA_SECTOR_FRAMES 588
++/* SetSession (0x12) target, read when its second response comes due. 1 by
++ * default so a savestate taken mid-SetSession resumes as the session every
++ * image has. */
++static uint8_t s_setsession_target = 1;
+ static int cdda_playing;
+ static int cdda_track;
+ static uint32_t cdda_lba;
+@@ -2491,6 +2495,37 @@ static void exec_command(uint8_t cmd) {
+         break;
+     }
+ 
++    case 0x12: /* SetSession — PSX-SPX: INT3(stat), then INT2(stat) once the
++                * drive has sought to the session; session 0 is rejected at
++                * once with INT5(stat,10h), and a session past the last one
++                * fails after the seek with INT5. The disc images here are all
++                * single-session. PsyQ CdGetToc() issues SetSession(1) before
++                * GetTN/GetTD and returns 0 tracks when it fails, so without
++                * this command a CD-DA title (Destruction Derby) never starts
++                * its music. */
++        if (!has_disc()) {
++            response_push(stat_reg | CDSTAT_ERROR);
++            response_push(0x80);
++            set_irq(CDIRQ_ERROR);
++            break;
++        }
++        if (param_count < 1 || param_fifo[0] == 0) {
++            response_push(stat_reg | CDSTAT_ERROR);
++            response_push(0x10);
++            set_irq(CDIRQ_ERROR);
++            break;
++        }
++        s_setsession_target = param_fifo[0];
++        stop_read_stream();
++        stop_cdda_playback();
++        xa_reset_decode();
++        spu_cd_audio_reset();
++        stat_reg &= ~(CDSTAT_READ | CDSTAT_PLAY | CDSTAT_SEEK);
++        response_push(stat_reg);
++        set_irq(CDIRQ_ACK);
++        pending_arm(0x12, seek_complete_delay_cycles(), 1);
++        break;
++
+     case 0x13: /* GetTN — first + last track numbers (BCD) */
+         response_push(stat_reg);
+         response_push(0x01); /* first track is always 1 */
+@@ -2773,6 +2808,18 @@ static void process_pending(uint32_t cycles) {
+         fire_cdrom_irq();
+         break;
+ 
++    case 0x12: /* SetSession complete (single-session images) */
++        if (s_setsession_target == 1) {
++            response_push(stat_reg);
++            set_irq(CDIRQ_COMPLETE);
++        } else {
++            response_push(stat_reg | CDSTAT_ERROR);
++            response_push(0x40);
++            set_irq(CDIRQ_ERROR);
++        }
++        fire_cdrom_irq();
++        break;
++
+     default:
+         break;
+     }
+diff --git a/runtime/src/freeze_heartbeat.c b/runtime/src/freeze_heartbeat.c
+index 7cbb9b77..dcaf1a6b 100644
+--- a/runtime/src/freeze_heartbeat.c
++++ b/runtime/src/freeze_heartbeat.c
+@@ -1231,6 +1231,8 @@ static DWORD WINAPI heartbeat_thread(LPVOID arg) {
+ #endif
+ 
+ void freeze_heartbeat_start(const char *backend_label) {
++    /* PSX_FREEZE_HEARTBEAT=0: players do not need these diagnostic files. */
++    { const char *e = getenv("PSX_FREEZE_HEARTBEAT"); if (e && e[0] == '0') return; }
+     /* INTENTIONALLY not gated by PSX_NO_DEBUG_TOOLS. The heartbeat thread
+      * is the only observability mechanism that survives a main-thread
+      * stall (TCP server is on main thread; debug log functions are
+diff --git a/runtime/src/gl_postfx.inc b/runtime/src/gl_postfx.inc
+index 1e652462..ea50a1d2 100644
+--- a/runtime/src/gl_postfx.inc
++++ b/runtime/src/gl_postfx.inc
+@@ -385,8 +385,10 @@ static int pfx_mask_build(int fresh, int lw, int lh) {
+     return s_mask_ok;
+ }
+ 
+-/* Slot k: surface rb (tw x th) blitted into its depth texture. */
+-static int pfx_surf_depth(int k, GLuint fbo, GLuint rb, int tw, int th) {
++/* Slot k: the shown part (src) of surface rb (tw x th) blitted into its depth
++ * texture. The whole surface is the scaled VRAM: 42 million pixels at 9x, of
++ * which a 320x256 picture covers one sixth. */
++static int pfx_surf_depth(int k, GLuint fbo, GLuint rb, int tw, int th, const int src[4]) {
+     PfxSurfDepth *d = &s_sdepth[k];
+     if (d->rb != rb || d->w != tw || d->h != th) {
+         if (!d->dtex) glGenTextures(1, &d->dtex);
+@@ -405,7 +407,13 @@ static int pfx_surf_depth(int k, GLuint fbo, GLuint rb, int tw, int th) {
+     }
+     p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, fbo);
+     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, d->dfbo);
+-    p_glBlitFramebuffer(0, 0, tw, th, 0, 0, tw, th, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
++    int x0 = src[0] < src[2] ? src[0] : src[2], x1 = src[0] < src[2] ? src[2] : src[0];
++    int y0 = src[1] < src[3] ? src[1] : src[3], y1 = src[1] < src[3] ? src[3] : src[1];
++    x0 = x0 > 0 ? x0 - 1 : 0; y0 = y0 > 0 ? y0 - 1 : 0;
++    if (++x1 > tw) x1 = tw;
++    if (++y1 > th) y1 = th;
++    if (x1 <= x0 || y1 <= y0) { x0 = y0 = 0; x1 = tw; y1 = th; }
++    p_glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+     return 1;
+ }
+ static void pfx_depth_map(int k, const int r[4], int x0, int x1, int lh) {
+@@ -447,9 +455,9 @@ static int pfx_depth_build(int fresh, int lw, int lh) {
+         s_depth_w = lw; s_depth_h = lh; s_depth_ok = 0;
+     }
+     if (fresh && s_mask_src_valid) {
+-        pfx_surf_depth(0, s_mask_src_fbo, s_mask_src_rb, s_mask_src_tw, s_mask_src_th);
++        pfx_surf_depth(0, s_mask_src_fbo, s_mask_src_rb, s_mask_src_tw, s_mask_src_th, s_mask_src);
+         if (s_mask_ctr_valid)
+-            pfx_surf_depth(1, s_mask_ctr_fbo, s_mask_ctr_rb, s_mask_ctr_tw, s_mask_ctr_th);
++            pfx_surf_depth(1, s_mask_ctr_fbo, s_mask_ctr_rb, s_mask_ctr_tw, s_mask_ctr_th, s_mask_ctr);
+         pfx_depth_map(0, s_mask_src, 0, lw, lh);
+         if (s_mask_ctr_valid) {
+             const int c0 = (int)lrintf(s_mask_ctr_x0 * (float)lw), c1 = (int)lrintf(s_mask_ctr_x1 * (float)lw);
+@@ -460,6 +468,50 @@ static int pfx_depth_build(int fresh, int lw, int lh) {
+     return s_depth_ok;
+ }
+ 
++/* PSX_PFX_TIME=1: GPU milliseconds of every pass, averaged and printed every
++ * 60 presents. Timestamps are read four presents later, without a stall. */
++enum { PFXT_MARKS = 40, PFXT_RING = 4 };
++static struct {
++    int on, n, slot;                   /* on: -1 off, 0 not asked yet, 1 on */
++    GLuint q[PFXT_RING][PFXT_MARKS]; char name[PFXT_RING][PFXT_MARKS][20]; int cnt[PFXT_RING];
++    char avg_name[PFXT_MARKS][20]; double avg[PFXT_MARKS], scene, total; int navg, frames;
++    GLuint64 last_end;
++} s_pfxt;
++static void pfx_time_mark(const char *name) {
++    if (s_pfxt.on <= 0 || s_pfxt.n >= PFXT_MARKS) return;
++    snprintf(s_pfxt.name[s_pfxt.slot][s_pfxt.n], 20, "%s", name);
++    p_glQueryCounter(s_pfxt.q[s_pfxt.slot][s_pfxt.n++], GL_TIMESTAMP);
++}
++static void pfx_time_begin(void) {
++    if (!s_pfxt.on) {
++        const char *e = getenv("PSX_PFX_TIME");
++        s_pfxt.on = e && e[0] == '1' && p_glQueryCounter && p_glGenQueries && p_glGetQueryObjectui64v ? 1 : -1;
++        if (s_pfxt.on > 0) p_glGenQueries(PFXT_RING * PFXT_MARKS, &s_pfxt.q[0][0]);
++    }
++    if (s_pfxt.on > 0) { s_pfxt.n = 0; pfx_time_mark("start"); }
++}
++static void pfx_time_end(void) {
++    if (s_pfxt.on <= 0) return;
++    s_pfxt.cnt[s_pfxt.slot] = s_pfxt.n;
++    s_pfxt.slot = (s_pfxt.slot + 1) % PFXT_RING;
++    const int k = s_pfxt.slot, n = s_pfxt.cnt[k];
++    if (n < 2) return;
++    GLuint64 at[PFXT_MARKS];
++    for (int i = 0; i < n; i++) p_glGetQueryObjectui64v(s_pfxt.q[k][i], GL_QUERY_RESULT, &at[i]);
++    if (n != s_pfxt.navg) { memset(s_pfxt.avg, 0, sizeof s_pfxt.avg); s_pfxt.scene = s_pfxt.total = 0; s_pfxt.frames = 0; s_pfxt.last_end = 0; s_pfxt.navg = n; }
++    for (int i = 1; i < n; i++) {
++        memcpy(s_pfxt.avg_name[i], s_pfxt.name[k][i], 20);
++        s_pfxt.avg[i] += (double)(at[i] - at[i - 1]) * 1e-6;
++    }
++    s_pfxt.total += (double)(at[n - 1] - at[0]) * 1e-6;
++    if (s_pfxt.last_end) s_pfxt.scene += (double)(at[n - 1] - s_pfxt.last_end) * 1e-6;
++    s_pfxt.last_end = at[n - 1];
++    if (++s_pfxt.frames < 60) return;
++    fprintf(stdout, "[pfx-time] post=%.2f ms, present to present=%.2f ms :", s_pfxt.total / 60, s_pfxt.scene / 60);
++    for (int i = 1; i < n; i++) { fprintf(stdout, " %s=%.2f", s_pfxt.avg_name[i], s_pfxt.avg[i] / 60); s_pfxt.avg[i] = 0; }
++    fputc('\n', stdout); fflush(stdout);
++    s_pfxt.total = s_pfxt.scene = 0; s_pfxt.frames = 0;
++}
+ /* Run one stage's chain over the window rect. 0 when it could not run.
+  * generated: a Smooth motion in-between frame; passes marked `generated
+  * reuse` keep the target the last real frame left (when it is there at this
+@@ -517,6 +569,7 @@ static int pfx_stage_run(PfxStage *st, int generated, int lx, int ly, int lw, in
+                 post_copy_bind(lw, lh);
+                 post_copy_window(lx, ly, lw, lh);
+                 copied = 1;
++                pfx_time_mark("copy");
+             } else if (ps->in[k].from == PFX_IN_SOURCE_DOWN) {
+                 if (st->dw[i] != w || st->dh[i] != h) {
+                     pfx_tex_alloc(&st->dtex[i], w, h, PFX_FMT_RGBA8, 0);
+@@ -593,6 +646,7 @@ static int pfx_stage_run(PfxStage *st, int generated, int lx, int ly, int lw, in
+         }
+         post_fullscreen(prog, L->fixed[PFX_LOC_UV]);
+         if (ps->blend != PFX_BLEND_REPLACE) glDisable(GL_BLEND);
++        pfx_time_mark(ps->name);
+         if (!generated && st->hist[i]) {
+             /* Capture the final window target as well as intermediate FBOs. */
+             p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, last ? 0 : st->fbo[i]);
+@@ -645,6 +699,7 @@ static void postfx_present(int fresh, int with_aa, int lx, int ly, int lw, int l
+     PfxGlState saved;
+     pfx_state_save(&saved);
+     glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
++    pfx_time_begin();
+     int mask_done = 0, mask_ok = 0, depth_done = 0, depth_ok = 0;
+     for (int i = 0; i < PFX_NSTAGES; i++) {
+         if (!pfx_stage_on(i)) continue;
+@@ -652,11 +707,11 @@ static void postfx_present(int fresh, int with_aa, int lx, int ly, int lw, int l
+         if (!pfx_stage_load(i)) continue;
+         PfxStage *st = &s_pfx[i];
+         if (st->chain.uses_mask) {
+-            if (!mask_done) { mask_ok = pfx_mask_build(src_fresh, lw, lh); mask_done = 1; }
++            if (!mask_done) { mask_ok = pfx_mask_build(src_fresh, lw, lh); mask_done = 1; pfx_time_mark("mask"); }
+             if (!mask_ok) continue;                  /* no marks yet */
+         }
+         if (st->chain.uses_depth) {
+-            if (!depth_done) { depth_ok = pfx_depth_build(src_fresh, lw, lh); depth_done = 1; }
++            if (!depth_done) { depth_ok = pfx_depth_build(src_fresh, lw, lh); depth_done = 1; pfx_time_mark("depth"); }
+             if (!depth_ok) continue;                 /* no depth yet */
+         }
+         if (i == PFX_STAGE_BLOOM) {
+@@ -695,6 +750,7 @@ static void postfx_present(int fresh, int with_aa, int lx, int ly, int lw, int l
+         if (i == PFX_STAGE_BLOOM) s_bloom_passes++;
+         if (i == PFX_STAGE_AA || i == PFX_STAGE_HQ) s_paa_passes++;
+     }
++    pfx_time_end();
+     s_mask_src_valid = 0; s_mask_ctr_valid = 0;
+     pfx_state_restore(&saved);
+ }
+diff --git a/runtime/src/gpu_gl_renderer.c b/runtime/src/gpu_gl_renderer.c
+index ac8635cf..04157595 100644
+--- a/runtime/src/gpu_gl_renderer.c
++++ b/runtime/src/gpu_gl_renderer.c
+@@ -3887,7 +3887,10 @@ static void tex_draw_passes_ex(int nverts, int semi, int tb_mask, int check,
+         glDrawArrays(GL_TRIANGLES, 0, nverts);
+     }
+     if (s_bcls_on && !0) {
+-        const int bp = bcls_passes(semi, b3d);
++        /* A 2D sprite drawn semi-transparent still covers what is under its
++         * opaque (STP=0) texels: the shader's clear pass keeps the others. */
++        const int bp = bcls_passes(semi, b3d) |
++                       (semi >= 0 && b3d != 1 ? BCLS_CLEAR : 0);
+         bcls_begin(1, 0);
+         if (bp & BCLS_CLEAR) { bcls_pass(1, 2); glDrawArrays(GL_TRIANGLES, 0, nverts); }
+         if (bp & BCLS_SET)   { bcls_pass(1, 1); glDrawArrays(GL_TRIANGLES, 0, nverts); }
+diff --git a/runtime/src/gpu_sw_renderer.c b/runtime/src/gpu_sw_renderer.c
+index 038d0640..1ac0a98e 100644
+--- a/runtime/src/gpu_sw_renderer.c
++++ b/runtime/src/gpu_sw_renderer.c
+@@ -963,6 +963,16 @@ static void raster_textured_triangle(const RTarget *t,
+     int dy_total = y2 - y0;
+     if (dy_total == 0) return;
+ 
++    /* Texture coordinates as one plane over the whole triangle, rounded like
++     * the GPU (half a texel). Stepping them from the rounded edges of each line
++     * shifted every other line by one texel on slightly scaled quads. */
++    const double uv_area = (double)(x1 - x0) * (y2 - y0) - (double)(x2 - x0) * (y1 - y0);
++    if (uv_area == 0) return;
++    const double u_dx = ((double)(u1 - u0) * (y2 - y0) - (double)(u2 - u0) * (y1 - y0)) / uv_area;
++    const double u_dy = ((double)(u2 - u0) * (x1 - x0) - (double)(u1 - u0) * (x2 - x0)) / uv_area;
++    const double v_dx = ((double)(v1 - v0) * (y2 - y0) - (double)(v2 - v0) * (y1 - y0)) / uv_area;
++    const double v_dy = ((double)(v2 - v0) * (x1 - x0) - (double)(v1 - v0) * (x2 - x0)) / uv_area;
++
+     for (int y = y0; y < y2; y++) {
+         if (y < t->cy1 || y > t->cy2) continue;
+ 
+@@ -1027,6 +1037,11 @@ static void raster_textured_triangle(const RTarget *t,
+                     fu = (uqa + (uqb - uqa) * t_val) / q;
+                     fv = (vqa + (vqb - vqa) * t_val) / q;
+                 }
++            } else if (!g_texture_filter) {
++                fu = (float)(u0 + u_dx * (x - x0) + u_dy * (y - y0) + 0.5 + 1e-6);
++                fv = (float)(v0 + v_dx * (x - x0) + v_dy * (y - y0) + 0.5 + 1e-6);
++                if (fu < 0) fu = 0;
++                if (fv < 0) fv = 0;
+             }
+ 
+             if (g_texture_filter) {
+@@ -1130,6 +1145,16 @@ static void raster_shaded_textured_triangle(const RTarget *t,
+     int dy_total = y2 - y0;
+     if (dy_total == 0) return;
+ 
++    /* Texture coordinates as one plane over the whole triangle, rounded like
++     * the GPU (half a texel). Stepping them from the rounded edges of each line
++     * shifted every other line by one texel on slightly scaled quads. */
++    const double uv_area = (double)(x1 - x0) * (y2 - y0) - (double)(x2 - x0) * (y1 - y0);
++    if (uv_area == 0) return;
++    const double u_dx = ((double)(u1 - u0) * (y2 - y0) - (double)(u2 - u0) * (y1 - y0)) / uv_area;
++    const double u_dy = ((double)(u2 - u0) * (x1 - x0) - (double)(u1 - u0) * (x2 - x0)) / uv_area;
++    const double v_dx = ((double)(v1 - v0) * (y2 - y0) - (double)(v2 - v0) * (y1 - y0)) / uv_area;
++    const double v_dy = ((double)(v2 - v0) * (x1 - x0) - (double)(v1 - v0) * (x2 - x0)) / uv_area;
++
+     for (int y = y0; y < y2; y++) {
+         if (y < t->cy1 || y > t->cy2) continue;
+ 
+@@ -1206,6 +1231,11 @@ static void raster_shaded_textured_triangle(const RTarget *t,
+                     fu = (uqa + (uqb - uqa) * t_val) / q;
+                     fv = (vqa + (vqb - vqa) * t_val) / q;
+                 }
++            } else if (!g_texture_filter) {
++                fu = (float)(u0 + u_dx * (x - x0) + u_dy * (y - y0) + 0.5 + 1e-6);
++                fv = (float)(v0 + v_dx * (x - x0) + v_dy * (y - y0) + 0.5 + 1e-6);
++                if (fu < 0) fu = 0;
++                if (fv < 0) fv = 0;
+             }
+             int mr = (int)(ra + (rb - ra) * t_val);
+             int mg = (int)(ga + (gb - ga) * t_val);
+diff --git a/runtime/src/spu.c b/runtime/src/spu.c
+index 5c7b2cf6..ebefcef9 100644
+--- a/runtime/src/spu.c
++++ b/runtime/src/spu.c
+@@ -1215,6 +1215,7 @@ void spu_set_pcm_overlay(void (*callback)(int16_t*, uint32_t)) {
+     pcm_overlay = callback;
+ }
+ 
++uint32_t g_spu_host_mute = 0; /* HOST_MIX_ONLY: voices a mod replaces, silent in the host mix, guest state untouched */
+ static void spu_render_block(int16_t* out_stereo, int frames) {
+     if (!out_stereo || frames <= 0) return;
+     ++g_spu_render_blocks;
+@@ -1407,6 +1408,7 @@ static void spu_render_block(int16_t* out_stereo, int frames) {
+                         t->vol_l = (int16_t)(vl >> 1);
+                         t->vol_r = (int16_t)(vr >> 1);
+                     }
++                    if (v < SPU_VOICE_COUNT && ((g_spu_host_mute >> v) & 1u)) continue; /* HOST_MIX_ONLY */
+                     if (!s) continue;
+                     int32_t cl = ((int32_t)s * vl) >> 15;
+                     int32_t cr = ((int32_t)s * vr) >> 15;

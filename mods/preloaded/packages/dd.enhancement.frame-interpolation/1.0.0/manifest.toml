@@ -1,0 +1,24 @@
+format_version = 7
+id = "dd.enhancement.frame-interpolation"
+version = "1.0.0"
+name = "Images intermediaires (50 i/s)"
+author = "Mened"
+description = "Races are drawn at 50 images per second instead of 25: between two images of the game, one more is drawn halfway with the same renderer. The game keeps its original speed. Untick it for the original 25 images per second."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+# Presentation only: no disc overlay, so no disc_sha256 is needed.
+[[target]]
+game_id = "SCES-00008"
+
+[[feature]]
+id = "frame-interpolation"
+name = "Images intermediaires (50 i/s)"
+description = "On by default. Doubles the image rate of races (25 to 50 per second, the full PAL rate) without changing the game's speed. Costs about twice the graphics work: untick it if races slow down."
+group = "Display"
+default_enabled = true
+
+[[plugin]]
+feature = "frame-interpolation"
+id = "dd.frame-interpolation"

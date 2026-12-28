@@ -1,0 +1,28 @@
+# Game data and everything built from it: never in this repository
+/disc/
+/generated/
+/saves/
+*.cue
+*.iso
+*.img
+*.chd
+*.mcd
+*.srm
+SCES_*
+*.bin
+!godot/data/*.bin
+# Build output
+/build*/
+/.cache/
+/dist/
+build-log.txt
+godot/.godot/
+__pycache__/
+/DerbyOrNotDerby*
+*.exe
+*.pck
+/run/
+# Tools downloaded by tools/build_game (see framework_pins.txt)
+/psxrecomp/
+/recomp-ui/
+*.uid

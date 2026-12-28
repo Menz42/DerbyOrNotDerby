@@ -1,0 +1,112 @@
+# Autofilled by tools/new_project_layout/probe_disc.py from your legal dump.
+# Review before shipping. Runtime quirks / overlay seeds still need hand work.
+
+[game]
+name = "DerbyOrNotDerby"
+id = "SCES-00008"
+players = 2
+exe = "disc/SCES_000.08"
+disc = "disc/Destruction Derby (Europe).cue"
+load_address = "0x80010000"
+entry_pc = "0x800AC1B8"
+text_size = "0x000AC800"
+stack_base = "0x801FFFF0"
+
+# Digests are for data Track 01 (first BINARY FILE / TRACK 01).
+[prepare_disc]
+out_dir = "disc"
+bin_name = "Destruction Derby (Europe) (Track 01).bin"
+cue_name = "Destruction Derby (Europe).cue"
+boot_exe = "SCES_000.08"
+known_sizes = [17505936]
+known_md5 = [
+  "404b066fdb3ca0e6df736693e3a302c7",
+]
+known_sha1 = [
+  "09afab875c289d231b989730fd0a9d3e3159a13e",
+]
+known_crc32 = [
+  "903f6210",
+]
+
+[recompiler]
+seeds = "seeds/ghidra_funcs.txt"
+out_dir = "generated"
+strict = true
+# Entry hooks for the dd.enhancement.widescreen plugin (src/mods): psxrecomp
+# runs them only while the mod plan activates that plugin. Needs a regen.
+#   0x800A7AE0  DrawOTag (PsyQ libgpu): tag the HUD sprites left/right
+# and for dd.enhancement.frame-interpolation (src/mods/dd_interp_plugin.c):
+#   0x80089C40  scenery/track object, 0x8001A850 0x8001B26C 0x8001B64C cars
+#   0x800A3A78 0x800A3B48 0x800A3E4C  RotTransPers4 family (vertices -> packet)
+#   0x800A3D24 0x800A5B54             RotTransPers3 family
+mod_function_entry_funcs = [
+  "0x800A7AE0", "0x8001A264",
+  "0x80089C40", "0x8001A850", "0x8001B26C", "0x8001B64C",
+  "0x800A3A78", "0x800A3B48", "0x800A3E4C", "0x800A3D24", "0x800A5B54",
+]
+
+[runtime]
+window_title = "Derby or Not Derby"
+memcard_dir = "saves"
+overlay_cache = true
+
+[video]
+renderer = "opengl"
+aspect_ratio = "4:3"
+# PGXP tuning for the hook build (CMakeLists.txt DD_PGXP), the values Ridge
+# Racer Type 4 Recomp ships (psxrecomp docs/ENHANCEMENTS.md G1.11/G1.14).
+# Inert while PGXP is off in the player's settings.
+pgxp_tolerance = -1.0            # no clamp: at 0.5 it rejects precise vertices and draws seams
+pgxp_position_fallback = false   # dataflow only
+pgxp_preserve_projection = true  # exact projection: no residual wobble on near geometry
+pgxp_depth_buffer = true         # per-pixel depth from PGXP: no painter's-order sorting errors
+pgxp_depth_threshold = 0         # DD draws far polygons after near ones: a jump in depth is not a new 3D pass
+pgxp_color_correction = true     # perspective-correct Gouraud colour
+pgxp_seam = "fine"               # close hairlines between neighbouring polygons
+# "Clean" textures as in R4 Remix: the original texels, point-sampled
+# (Texture filtering = Nearest in the player's settings), with the mip level
+# emulated so far roads and walls do not shimmer at 4K. Only 3D world
+# primitives are affected; HUD and sprites keep their exact texels.
+# PSX_TEXTURE_LOD=0 turns it off for one run.
+texture_lod = "mipmap"
+anisotropic_filtering = 16
+# The rest of R4 Remix's look: true colour (no PS1 dither pattern), bicubic
+# FMV, and light on the original picture: postfx/dd_lumiere (HDR bloom from
+# 3D and additive primitives over five scales, a light grade of the 3D scene;
+# HUD, menus and FMV keep their exact pixels). The engine's own bloom stays
+# off under it. post_shader = "" in Settings -> Display turns it off.
+dithering = "off"
+fmv_filter = "bicubic"
+fmv_chroma_smoothing = true
+bloom = 0
+post_shader = "postfx/dd_lumiere/lumiere.pfx"
+
+# Native-wide rendering for dd.enhancement.widescreen (inert at 4:3). The
+# game draws its scenery past the 4:3 edges on its own: no cull sites needed.
+[widescreen]
+native_wide = true
+
+# Near-camera polygon rejects of the scenery-object renderers, kept while the
+# view is widened (dd.enhancement.widescreen turns on camera-plane clipping,
+# which clips those faces properly instead). In the near path of 0x800892B0
+# and 0x80089788 the game drops a quad/triangle when RotTransPers4/3 returns
+# SZ(last vertex)/4 <= 0, so a grandstand or wall whose last corner passes
+# behind the camera vanishes whole. 4:3 keeps the original rejects.
+[widescreen.cull]
+branch_keep_sites = [
+  "0x800895A4",   # blez v0 after RTP4 (0x800892B0, near quads)
+  "0x800896B4",   # blez v0 after RTP3 (0x800892B0, near triangles)
+  "0x80089A78",   # blez v0 after RTP4 (0x80089788, near quads)
+  "0x80089B80",   # blez v0 after RTP3 (0x80089788, near triangles)
+]
+
+[controller]
+default_mode = "digital"
+
+# Online mount gate: digests + track count + optional TOC fingerprint
+# (see docs/NETPLAY.md).
+[netplay]
+require_cue = true
+required_tracks = 20
+required_disc_fp = "6548ae45e650e23a7de96a1bbacd8ec4c55e0b37424e989e46c410d3c8a628e7"

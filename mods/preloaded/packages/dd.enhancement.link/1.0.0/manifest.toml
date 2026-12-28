@@ -1,0 +1,24 @@
+format_version = 7
+id = "dd.enhancement.link"
+version = "1.0.0"
+name = "Liaison Godot"
+author = "Mened"
+description = "Sends the running game (camera, cars, smoke, on-screen display, menus) to the Godot version, which draws it. Does nothing unless the Godot version started the game."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+# Presentation only: no disc overlay, so no disc_sha256 is needed.
+[[target]]
+game_id = "SCES-00008"
+
+[[feature]]
+id = "link"
+name = "Liaison Godot"
+description = "Sends the running game to the Godot version, which draws it. Does nothing unless the Godot version started the game."
+group = "Display"
+default_enabled = true
+
+[[plugin]]
+feature = "link"
+id = "dd.link"

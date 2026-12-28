@@ -1,0 +1,24 @@
+format_version = 7
+id = "dd.enhancement.v8"
+version = "1.0.0"
+name = "Moteurs V8"
+author = "Mened"
+description = "Modern American V8 for every car, with gear changes and backfires, in place of the original engine sound. Crashes, crowd and music are the original ones. Untick it for the original engines."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+# Presentation only: no disc overlay, so no disc_sha256 is needed.
+[[target]]
+game_id = "SCES-00008"
+
+[[feature]]
+id = "v8"
+name = "Moteurs V8"
+description = "Modern American V8 for every car, with gear changes and backfires, in place of the original engine sound. Crashes, crowd and music are the original ones. Untick it for the original engines."
+group = "Display"
+default_enabled = true
+
+[[plugin]]
+feature = "v8"
+id = "dd.v8"
