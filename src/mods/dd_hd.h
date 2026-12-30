@@ -90,6 +90,28 @@ static HdPx *hd_clean(const uint8_t *s, int w, int h, float th) {
     }
     free(b); return a;
 }
+/* Edges pulled tight: near a contour each texel takes its colour a little further
+ * from it, on its own side. A slope of five texels becomes one of one or two. */
+static void hd_warp(uint8_t *o, int W, int H, float force) {
+    float *y = (float *)malloc((size_t)(W * H) * sizeof *y); uint8_t *s = (uint8_t *)malloc((size_t)(W * H) * 4u);
+    if (!y || !s) { free(y); free(s); return; }
+    memcpy(s, o, (size_t)(W * H) * 4u);
+    for (int i = 0; i < W * H; i++) y[i] = (0.299f * s[4 * i] + 0.587f * s[4 * i + 1] + 0.114f * s[4 * i + 2]) / 255.f;
+    for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
+        const int l = hd_c(i - 1, W), r = hd_c(i + 1, W), u = hd_c(j - 1, H) * W, m = j * W, d = hd_c(j + 1, H) * W;
+        const float a = y[u + l], b = y[u + i], c = y[u + r], e = y[m + l], f = y[m + i], g = y[m + r], h = y[d + l], k = y[d + i], n = y[d + r];
+        float gx = (c + 2 * g + n - a - 2 * e - h) / 8, gy = (h + 2 * k + n - a - 2 * b - c) / 8; const float q = sqrtf(gx * gx + gy * gy);
+        if (q < 0.010f) continue;
+        gx /= q; gy /= q;
+        const float xx = (e + g - 2 * f) * .5f + (a + c - 2 * b + h + n - 2 * k) * .25f, yy = (b + k - 2 * f) * .5f + (a + h - 2 * e + c + n - 2 * g) * .25f, xy = (a + n - c - h) * .25f;
+        float t = (gx * gx * xx + 2 * gx * gy * xy + gy * gy * yy) / q * 3.f; t = t < -1 ? -1 : t > 1 ? 1 : t;
+        float z = (q - 0.010f) / 0.035f; t *= (z > 1 ? 1 : z) * force;
+        float X = i - gx * t, Y = j - gy * t; X = X < 0 ? 0 : X > W - 1 ? W - 1 : X; Y = Y < 0 ? 0 : Y > H - 1 ? H - 1 : Y;
+        const int x0 = (int)X, y0 = (int)Y, x1 = hd_c(x0 + 1, W), y1 = hd_c(y0 + 1, H); const float fx = X - x0, fy = Y - y0;
+        for (int p = 0; p < 3; p++) o[4 * (m + i) + p] = (uint8_t)((s[4 * (y0 * W + x0) + p] * (1 - fx) + s[4 * (y0 * W + x1) + p] * fx) * (1 - fy) + (s[4 * (y1 * W + x0) + p] * (1 - fx) + s[4 * (y1 * W + x1) + p] * fx) * fy + 0.5f);
+    }
+    free(y); free(s);
+}
 /* rgba: w x h; out: 4w x 4h. */
 static int hd_x4(const uint8_t *rgba, int w, int h, uint8_t *out, float th) {
     HdPx *a = hd_clean(rgba, w, h, th); if (!a) return 0;
@@ -105,6 +127,6 @@ static int hd_x4(const uint8_t *rgba, int w, int h, uint8_t *out, float th) {
         }
         float al = (p->a - 0.5f) * 2.2f + 0.5f; o[3] = (uint8_t)(al < 0 ? 0 : al > 1 ? 255 : al * 255 + 0.5f);
     }
-    free(c); return 1;
+    free(c); hd_warp(out, W, H, 1.1f); hd_warp(out, W, H, 0.7f); return 1;
 }
 #endif

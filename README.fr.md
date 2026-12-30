@@ -21,7 +21,7 @@ Froisser ou ne pas froisser, telle est la question. Projet de fan, non officiel,
 ## Démarrer
 
 1. Télécharge l'archive dans la page **Releases** et extrais-la dans un dossier à toi (pas dans Program Files).
-2. Lance `DerbyOrNotDerby.exe` (`DerbyOrNotDerby` sous Linux).
+2. Lance `DerbyOrNotDerby.exe` (`DerbyOrNotDerby` sous Linux). Un film d'introduction d'une minute passe d'abord : une touche, un bouton ou un clic le passe.
 3. Dans le menu, va sur **Image disque** et choisis ton fichier `.cue`.
 4. Choisis **JOUER**.
 
@@ -74,6 +74,8 @@ tools/build_game.sh "/chemin/Destruction Derby (Europe).cue"      # tools\build_
 ```
 
 Cette commande fabrique la partie jeu. Pour la partie Enhanced, ouvre `godot/` dans [Godot 4.7](https://godotengine.org) et exporte-la à côté de ce fichier. `tools/make_release.py` prépare l'archive pour les joueurs.
+
+Le film d'introduction (`godot/intro.ogv`) est trop gros pour le dépôt ; sans lui, le jeu s'ouvre directement sur son menu.
 
 Principe : [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp) transforme le programme de ton disque en programme PC. Il tourne sans se montrer et indique à la partie Godot où se trouve chaque chose, 25 fois par seconde ; Godot dessine l'image.
 

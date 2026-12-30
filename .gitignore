@@ -26,3 +26,5 @@ __pycache__/
 /psxrecomp/
 /recomp-ui/
 *.uid
+# Intro film: too large for GitHub, it goes into the release pack only
+godot/intro.ogv

@@ -21,7 +21,7 @@ To crash, or not to crash? An unofficial fan project that lets you play **your o
 ## Start
 
 1. Download the archive from the **Releases** page and extract it to a folder of your own (not Program Files).
-2. Start `DerbyOrNotDerby.exe` (`DerbyOrNotDerby` on Linux).
+2. Start `DerbyOrNotDerby.exe` (`DerbyOrNotDerby` on Linux). A one-minute intro film plays first: any key, button or click skips it.
 3. In the menu, choose **Disc image** and select your `.cue` file.
 4. Choose **PLAY**.
 
@@ -74,6 +74,8 @@ tools/build_game.sh "/path/to/Destruction Derby (Europe).cue"      # tools\build
 ```
 
 This builds the game part. For the Enhanced part, open `godot/` in [Godot 4.7](https://godotengine.org) and export it next to this file. `tools/make_release.py` puts together the archive for players.
+
+The intro film (`godot/intro.ogv`) is too large for the repository; without it, the game opens directly on its menu.
 
 How it works: [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp) turns the program on your disc into a native program. It runs out of sight and tells the Godot part where everything is, 25 times per second; Godot draws the picture.
 

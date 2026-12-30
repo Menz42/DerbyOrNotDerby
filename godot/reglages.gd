@@ -1,9 +1,8 @@
 class_name Reglages
-# Choix du joueur, gardes d'une fois sur l'autre.
-static func racine() -> String:      # un seul dossier pour tout ce que le jeu ecrit ; un launcher peut le choisir
+static func racine() -> String:
 	var d := OS.get_environment("RECOMPLAUNCHER_DATA"); return d.replace("\\", "/").rstrip("/") + "/" if d != "" else "user://"
-static var ephemere := false      # reglages donnes par un launcher : ne remplacent pas ceux du menu
-static var v := {langue = "", disque = "", mode = "enhanced", lignes = 0, qualite = 0, plein = true, speaker = true}
+static var ephemere := false
+static var v := {langue = "", disque = "", mode = "enhanced", lignes = 0, qualite = 0, plein = true, speaker = true, melange = 0, voitures = "nouvelles", ips = 30, fumee = 1, etincelles = 1, feu = 1, secousses = 1, volume = 100}
 static func lire() -> void:
 	var c := ConfigFile.new()
 	if c.load(racine() + "reglages.cfg") == OK: for k in v: v[k] = c.get_value("jeu", k, v[k])
@@ -15,7 +14,7 @@ static func garder() -> void:
 	for k in v: c.set_value("jeu", k, v[k])
 	c.save(racine() + "reglages.cfg")
 
-static func arguments(args: PackedStringArray) -> bool:      # disque=... mode=... : la partie demarre sans passer par le menu
+static func arguments(args: PackedStringArray) -> bool:
 	var vu := false
 	for a in args:
 		var k := a.get_slice("=", 0); var x := a.substr(k.length() + 1)
@@ -26,5 +25,7 @@ static func arguments(args: PackedStringArray) -> bool:      # disque=... mode=.
 			"qualite": v.qualite = clampi(int(x), 0, 4)
 			"ecran": v.plein = x != "fenetre"
 			"speaker": v.speaker = x != "origine"
+			"ips": v.ips = 60 if x == "60" else 30
+			"voitures": if x in ["nouvelles", "origine"]: v.voitures = x
 			"langue": if x in ["fr", "en"]: v.langue = x; Langue.fr = x == "fr"
 	ephemere = vu; return vu

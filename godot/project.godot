@@ -1,16 +1,41 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
+
 [application]
+
 config/name="Derby or Not Derby"
-run/main_scene="res://main.tscn"
-boot_splash/show_image=false
+run/main_scene="res://intro.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
 boot_splash/bg_color=Color(0.02, 0.02, 0.03, 1)
+boot_splash/show_image=false
 config/icon="res://icone.png"
-config/features=PackedStringArray("4.7","Forward Plus")
+
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=720
 
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+
+reflections/reflection_atlas/reflection_count=24
+
 [shader_globals]
+
+oeil_vue={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 lisse={
 "type": "float",
 "value": 1.0

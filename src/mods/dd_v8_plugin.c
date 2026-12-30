@@ -3,7 +3,7 @@
  * its pitch and left/right volume for the player and the nearest rivals. Those
  * voices are silenced in the host mix only (g_spu_host_mute: the guest sees no
  * difference) and an engine is synthesised in their place: eight cylinders in GM
- * LS firing order, two headers, two exhaust lines, intake, gearbox, backfires.
+ * LS firing order, two headers, one tail pipe, intake, gearbox, backfires.
  * Crashes, crowd, voices and music stay the game's own. */
 #include "mod_plugins.h"
 #include "cpu_state.h"
@@ -35,6 +35,10 @@ typedef struct {
     float v, acc, gas, cut, rest, load, want; int gear;
     float t1, t2;                      /* time since lever / engagement noises, < 0: none */
     int far_away;
+    /* backfires: a train of bangs heard straight from the tail pipe */
+    float next, force, crack, boom, tail, fb, bp, lp1, lp2; int left; Bq cr[2];
+    /* starting up on the grid: seconds since the order, when the key turns, when it fires; st < 0: running */
+    float st, key, fire, live, whir;
 } Eng;
 static struct { int on; Eng me, far[FAR]; float vol[24][2]; int32_t pos[3]; int have; uint32_t stamp, seen; float speed; DDV8State out; } s;
 static unsigned rs = 1;
@@ -58,42 +62,57 @@ static float bq(Bq *q, float x) {
 }
 static int len(const Eng *e, float metres, float c) { const int n = (int)(metres / c * 2 * e->sr); return n < 2 ? 2 : n >= TUBE ? TUBE - 1 : n; }
 static void engine_init(Eng *e, int os, int far_away, float size) {
-    memset(e, 0, sizeof *e); e->os = os; e->sr = (float)(RATE * os); e->last = -1; e->voice = -1; e->gear = 1; e->rpm = 800; e->t1 = e->t2 = -1; e->far_away = far_away;
+    memset(e, 0, sizeof *e); e->os = os; e->sr = (float)(RATE * os); e->last = -1; e->voice = -1; e->gear = 1; e->rpm = 800; e->t1 = e->t2 = -1; e->far_away = far_away; e->st = -1; e->live = 1;
     for (int i = 0; i < 8; i++) { e->prim[i].n = len(e, (0.62f + 0.05f * (float)((i * 5) % 8) / 8) * size, 520); e->amp[i] = 1; }
     e->col[0].n = len(e, 1.95f * size, 480); e->col[1].n = len(e, 2.12f * size, 480);
     e->ech[0].n = len(e, 0.83f * size, 440); e->ech[1].n = len(e, 0.90f * size, 440); e->adm.n = len(e, 0.38f * size, 345);
     for (int k = 0; k < 2; k++) {
         const float K = (float)k; Bq *g = e->g[k];
         coef(&e->hp[k], e->sr, 1, 34, 0.7f, 0); coef(&g[0], e->sr, 1, 32, 0.7f, 0); coef(&g[1], e->sr, 2, 74 + K * 9, 0.9f, 9); coef(&g[2], e->sr, 2, 168 + K * 17, 1.2f, 6);
-        coef(&g[3], e->sr, 2, 620, 0.8f, -2); coef(&g[4], e->sr, 2, 2100, 0.7f, 5); coef(&g[5], e->sr, 0, far_away ? 3800.f : 7500.f, 0.6f, 0);
+        coef(&g[3], e->sr, 2, 620, 0.8f, -2); coef(&g[4], e->sr, 2, 2400, 0.7f, -4); coef(&g[5], e->sr, 0, far_away ? 2300.f : 3400.f, 0.6f, 0);
     }
+    coef(&e->cr[0], e->sr, 1, 420, 0.7f, 0); coef(&e->cr[1], e->sr, 0, far_away ? 2200.f : 3600.f, 0.7f, 0);
     coef(&e->a[0], e->sr, 2, 310, 1.2f, 8); coef(&e->a[1], e->sr, 0, 2600, 0.7f, 0); coef(&e->m[0], e->sr, 1, 1800, 0.7f, 0); coef(&e->m[1], e->sr, 0, 7000, 0.7f, 0);
 }
 
 /* Four gears over the speed of the car; the clutch cut, the lever and the dogs. */
-static const float TOP[5] = { 0, 9.5f, 16.5f, 24.0f, 33.0f };
-static void bang(Eng *e, float f) { e->pop = 1; e->popg = f; e->rest = 0.07f + 0.28f * fabsf(rnd()); if (e == &s.me) { s.out.bangs++; s.out.bang = f; } }
+/* Long gears and a low red line: a big lazy V8, pleasant for a whole race. */
+static const float TOP[5] = { 0, 10.0f, 17.5f, 26.5f, 41.0f }, SHIFT = 4500;
+static void bang(Eng *e, float f) { e->pop = 1; e->popg = f; e->crack = f; e->boom = f; e->tail = f; e->bp = 0; e->fb = 128 + 26 * rnd(); if (e == &s.me) { s.out.bangs++; s.out.bang = f; } }
+/* n bangs, the first one now, the others 45 to 130 ms apart and never twice as loud */
+static void volley(Eng *e, float f, int n) { bang(e, f); e->left = n - 1; e->force = f; e->next = 0.05f + 0.05f * fabsf(rnd()); e->rest = 0.30f + 0.45f * fabsf(rnd()); }
 static void drive(Eng *e, float v, float dt) {
     const float a = (v - e->v) / dt; e->v = v;
     e->acc += (fmaxf(-25, fminf(25, a)) - e->acc) * (1 - expf(-dt * 7));
     e->rest = fmaxf(0, e->rest - dt); e->cut = fmaxf(0, e->cut - dt);
-    float want = v > 1 ? fmaxf(0, fminf(1, 0.55f + e->acc * 0.22f)) : 0.10f;
+    if (e->left > 0 && (e->next -= dt) <= 0) { e->left--; bang(e, e->force * (0.45f + 0.50f * fabsf(rnd()))); e->next = 0.045f + 0.085f * fabsf(rnd()); }
+    float want = v > 1 ? fmaxf(0, fminf(1, 0.46f + e->acc * 0.22f)) : 0.10f;
     if (e->cut > 0) want = 0;
     const float before = e->gas; e->gas += (want - e->gas) * (1 - expf(-dt * 16));
     e->load = e->gas > 0.6f ? e->load + dt : fmaxf(0, e->load - 2 * dt);
-    float aim = fmaxf(780, 6300 * v / TOP[e->gear]);
-    if (e->gear == 1 && e->gas > 0.5f && aim < 2600) aim = 2600;
+    float aim = fmaxf(780, SHIFT * v / TOP[e->gear]);
+    if (e->gear == 1 && e->gas > 0.5f && aim < 1900) aim = 1900;
     if (e->cut <= 0) {
         int d = 0;
-        if (aim > 6250 && e->gear < 4) d = 1; else if (e->gear > 1 && v < TOP[e->gear - 1] * 0.62f) d = -1;
-        if (d) { e->gear += d; e->cut = 0.19f; e->t1 = 0; e->t2 = -0.16f; if (d > 0 && rnd() > -0.4f) bang(e, 1.1f); if (e == &s.me) s.out.shifts++; }
+        if (aim > SHIFT - 40 && e->gear < 4) d = 1; else if (e->gear > 1 && v < TOP[e->gear - 1] * 0.62f) d = -1;
+        if (d) { e->gear += d; e->cut = 0.19f; e->t1 = 0; e->t2 = -0.16f; if (d > 0) volley(e, 1.15f, 1 + (rnd() > 0)); else if (rnd() > 0) volley(e, 0.8f, 2); if (e == &s.me) s.out.shifts++; }
     }
-    if (aim > 6600) aim = 6600;
+    if (aim > 4800) aim = 4800;
     e->want = aim;
-    if (e->rest <= 0 && e->rpm > 2600) {
-        if (before > 0.45f && want < 0.2f && e->load > 0.3f) { bang(e, 1.5f); e->load = 0; }
-        else if (e->gas < 0.2f && fabsf(rnd()) < dt * 3.5f) bang(e, 0.9f);
-        else if (e->gas > 0.92f && e->acc > 2.5f && fabsf(rnd()) < dt * 0.9f) bang(e, 1.1f);
+    if (e->st >= 0) {      /* silence, then the starter turns the engine over, then it catches, flares and settles */
+        const float was = e->st; e->st += dt; const float t = e->st - e->fire;
+        if (v > 2.5f || t > 2.6f) { e->st = -1; e->live = 1; return; }
+        if (was < e->key && e->st >= e->key) { e->t1 = 0; e->t2 = -1; }
+        e->live = e->st < e->key ? 0 : t < 0 ? 0.20f : 1; e->gas = t > 0 && t < 0.35f ? 0.75f : 0.10f; e->load = 0; e->gear = 1;
+        e->want = e->st < e->key ? 0 : t < 0 ? 185 : 780 + 2100 * (1 - expf(-t * 16)) * expf(-t * 2.3f);
+        if (e->st < e->key) e->rpm = 0;
+        if (was < e->fire && t >= 0) bang(e, 0.55f);
+        return;
+    }
+    if (e->rest <= 0 && e->rpm > 1900) {
+        if (before > 0.45f && want < 0.2f && e->load > 0.3f) { volley(e, 1.5f, 3 + (int)(3 * fabsf(rnd()))); e->load = 0; }
+        else if (e->gas < 0.2f && fabsf(rnd()) < dt * 4.0f) volley(e, 0.95f, 1 + (int)(3 * fabsf(rnd())));
+        else if (e->gas > 0.92f && e->acc > 2.5f && fabsf(rnd()) < dt * 1.1f) volley(e, 1.1f, 2);
     }
 }
 
@@ -119,9 +138,9 @@ static void run(Eng *e, float *mix, uint32_t frames, float tl, float tr, float g
             const float d = q * 720; float x = 0;
             if (d < 230) {
                 const float r = d / 230; const float ex = expf(-r * 4);
-                x = e->amp[k] * (expf(-r * 7) * (1 - expf(-r * 120)) * 1.75f + 0.22f * sinf(PI * r) - 0.12f * sinf(2 * PI * r)) + e->amp[k] * rnd() * (0.12f + 0.30f * g) * ex;
+                x = e->amp[k] * (expf(-r * 7) * (1 - expf(-r * 120)) * 1.75f + 0.22f * sinf(PI * r) - 0.12f * sinf(2 * PI * r)) + e->amp[k] * rnd() * (0.08f + 0.15f * g) * ex;
             }
-            const int cy = ORDER[k] - 1; const float o = tube(&e->prim[cy], x, -0.42f, 0.45f); bank[cy & 1] += x * 0.6f + o * 0.6f;
+            x *= e->live; const int cy = ORDER[k] - 1; const float o = tube(&e->prim[cy], x, -0.42f, 0.45f); bank[cy & 1] += x * 0.6f + o * 0.6f;
             float qa = q + 0.5f; if (qa >= 1) qa -= 1; if (qa < 0.33f) in -= sinf(PI * qa / 0.33f) * (0.25f + 0.75f * g);
         }
         e->pop *= e->os == 2 ? 0.9978f : 0.9956f; const float pp = e->pop * e->popg * rnd(); float out[2], y[2];
@@ -134,7 +153,7 @@ static void run(Eng *e, float *mix, uint32_t frames, float tl, float tr, float g
         for (int b = 0; b < 2; b++) {
             float w = y[b] * 0.93f + y[1 - b] * 0.07f;
             for (int k = 0; k < 6; k++) w = bq(&e->g[b][k], w);
-            w = tanhf(w * (0.8f + 1.15f * g) + 0.12f) - 0.1194f; out[b] = bq(&e->hp[b], w * (0.95f - 0.12f * g + 0.10f * rpm / 6000) + a * 0.55f + mec);
+            w = tanhf(w * (0.8f + 0.75f * g) + 0.12f) - 0.1194f; out[b] = bq(&e->hp[b], w * (0.95f - 0.12f * g + 0.10f * rpm / 6000) + a * 0.55f + mec);
         }
         if (e->t1 >= 0) { e->t1 += dt; if (e->t1 > 0.9f) e->t1 = -1; }
         if (e->t1 >= 0 || e->t2 > 0) e->t2 += dt;
@@ -152,6 +171,19 @@ static void run(Eng *e, float *mix, uint32_t frames, float tl, float tr, float g
             e->pg += rpm / 60 * 11.3 * dt; if (e->pg > 1) e->pg -= 1;
             cl += 0.010f * (0.3f + g) * (rpm / 6000) * sinf(2 * PI * (float)e->pg);
             out[0] += cl * 0.62f; out[1] += cl * 0.55f;
+        }
+        if (e->st >= e->key && e->st < e->fire + 0.12f) {      /* starter: a geared whine that sags on every compression */
+            const float c1 = 0.5f + 0.5f * sinf((float)e->ph * 2 * PI * 8), fade = e->st < e->fire ? fminf(1, (e->st - e->key) * 14) : fmaxf(0, 1 - (e->st - e->fire) * 9);
+            e->whir += (430 - 95 * c1) * dt; if (e->whir > 1) e->whir -= 1;
+            const float p = 2 * PI * e->whir, t = fade * (0.55f + 0.45f * (1 - c1)) * (0.16f * sinf(p) + 0.10f * sinf(2 * p + 0.6f) + 0.07f * sinf(3 * p) + 0.05f * sinf(5 * p) + 0.05f * rnd()) + fade * 0.22f * c1 * c1 * sinf((float)e->ph * 2 * PI * 8);
+            out[0] += t * 1.7f; out[1] += t * 1.7f;
+        }
+        if (e->tail > 1e-3f) {      /* the bang itself: a dry crack, a deep thump, and its breath in the pipe */
+            const float n = rnd(); e->crack *= 1 - dt * 95; e->boom *= 1 - dt * 21; e->tail *= 1 - dt * 11;
+            e->fb += (52 - e->fb) * dt * 17; e->bp += e->fb * dt; if (e->bp > 1) e->bp -= 1;
+            e->lp1 += (n - e->lp1) * fminf(1, dt * 3200); e->lp2 += (e->lp1 - e->lp2) * fminf(1, dt * 3200);
+            const float k = bq(&e->cr[1], bq(&e->cr[0], n)) * e->crack * 2.4f, t = tanhf(k + 1.35f * e->boom * sinf(2 * PI * e->bp) + 3.0f * e->tail * e->lp2) * 1.75f;
+            out[0] += t; out[1] += t * 0.94f;
         }
         hl += out[0]; hr += out[1];
         if ((int)(i % (uint32_t)e->os) == e->os - 1) {
@@ -196,6 +228,19 @@ static uint32_t speech(const SpuVoiceState *st) {
 }
 static float level(uint16_t raw) { return raw & 0x8000u ? 0.f : (float)(raw & 0x3FFFu) / 16383.f * ((raw & 0x4000u) ? 0.f : 1.f); }
 static float duck_from = 1, duck_to = 1;
+/* Walls answer: short echoes when the track is closed in (bridges, grandstands, the arena). Level sent by Godot, 0 to 1. */
+static volatile int moteur_pct = 100; void dd_v8_level(int pct) { moteur_pct = pct < 0 ? 0 : pct > 200 ? 200 : pct; }
+static volatile int ouvert_pct; void dd_v8_room(int pct) { ouvert_pct = pct < 0 ? 0 : pct > 100 ? 100 : pct; }
+static void room(float *mix, uint32_t n) {
+    static float d[2][8192], lp[2], lv; static uint32_t w; static const int T[2][4] = { { 1499, 2741, 4177, 6473 }, { 1787, 3067, 4651, 7019 } };
+    const float want = (float)ouvert_pct * 0.01f;
+    for (uint32_t i = 0; i < n; i++, w++) {
+        lv += (want - lv) * 0.0004f; if (lv < 0.002f) { d[0][w & 8191] = mix[2 * i]; d[1][w & 8191] = mix[2 * i + 1]; continue; }
+        float o[2];
+        for (int c = 0; c < 2; c++) o[c] = d[c][(w - (uint32_t)T[c][0]) & 8191] * 0.50f + d[1 - c][(w - (uint32_t)T[c][1]) & 8191] * 0.38f + d[c][(w - (uint32_t)T[c][2]) & 8191] * 0.28f + d[1 - c][(w - (uint32_t)T[c][3]) & 8191] * 0.20f;
+        for (int c = 0; c < 2; c++) { lp[c] += (o[c] - lp[c]) * 0.30f; d[c][w & 8191] = mix[2 * i + c] + lp[c] * 0.42f; mix[2 * i + c] += lp[c] * lv * 0.85f; }
+    }
+}
 static void on_pcm(int16_t *stereo, uint32_t frames) {
     static float mix[4096];
     if (!s.on) return;
@@ -224,14 +269,15 @@ static void on_pcm(int16_t *stereo, uint32_t frames) {
     while (frames) {
         const uint32_t n = frames > 512 ? 512 : frames; const float dt = (float)n / RATE;
         memset(mix, 0, n * 2 * sizeof *mix); int any = 0;
-        if (me >= 0 || s.me.gl > 1e-4f) { s.me.v += (s.speed - s.me.v) * 0; drive(&s.me, s.me.v + (s.speed - s.me.v) * (1 - expf(-dt * 12)), dt); run(&s.me, mix, n, me >= 0 ? 1.f : 0.f, me >= 0 ? 1.f : 0.f, 0.30f); any = 1; }
+        if (me >= 0 || s.me.gl > 1e-4f) { s.me.v += (s.speed - s.me.v) * 0; drive(&s.me, s.me.v + (s.speed - s.me.v) * (1 - expf(-dt * 12)), dt); run(&s.me, mix, n, me >= 0 ? 1.f : 0.f, me >= 0 ? 1.f : 0.f, 0.19f); any = 1; }
         for (int k = 0; k < FAR; k++) {
             Eng *e = &s.far[k]; if (e->voice == -1) continue;
             const float tl = e->voice >= 0 ? loud[e->voice][0] : 0, tr = e->voice >= 0 ? loud[e->voice][1] : 0;
             const float v = e->voice >= 0 ? fmaxf(0, ((float)st[e->voice].pitch - 1536.f) / 135.f) : e->v;
-            drive(e, e->v + (v - e->v) * (1 - expf(-dt * 8)), dt); run(e, mix, n, tl, tr, 1.15f); any = 1;
+            drive(e, e->v + (v - e->v) * (1 - expf(-dt * 8)), dt); run(e, mix, n, tl, tr, 0.70f); any = 1;
         }
-        if (any) for (uint32_t i = 0; i < 2 * n; i++) {
+        if (moteur_pct != 100) for (uint32_t i = 0; i < 2 * n; i++) mix[i] *= 0.01f * (float)moteur_pct;
+        room(mix, n); if (any || ouvert_pct) for (uint32_t i = 0; i < 2 * n; i++) {
             float x = (float)stereo[i] / 32768.f + mix[i]; if (x > 0.8f) x = 0.8f + 0.2f * tanhf((x - 0.8f) * 5); else if (x < -0.8f) x = -0.8f + 0.2f * tanhf((x + 0.8f) * 5);
             stereo[i] = (int16_t)(x * 32767.f);
         }
@@ -239,6 +285,13 @@ static void on_pcm(int16_t *stereo, uint32_t frames) {
     }
     if (duck_from < 0.999f || duck_to < 0.999f) for (uint32_t i = 0; i < total; i++) { const float g = duck_from + (duck_to - duck_from) * (float)i / (float)total; first[2 * i] = (int16_t)(first[2 * i] * g); first[2 * i + 1] = (int16_t)(first[2 * i + 1] * g); }
     s.out.rpm = s.me.rpm; s.out.gear = s.me.gear; s.out.gas = s.me.gas; s.out.on = me >= 0;
+}
+/* The cars wait on the grid: every engine starts, one after the other. */
+void dd_v8_start(void) {
+    static const float at[FAR] = { 0.10f, 1.25f, 1.75f, 2.30f };
+    for (int k = -1; k < FAR; k++) {
+        Eng *e = k < 0 ? &s.me : &s.far[k]; e->key = k < 0 ? 0.65f : at[k] + 0.15f * fabsf(rnd()); e->fire = e->key + (k < 0 ? 0.80f : 0.55f + 0.45f * fabsf(rnd())); e->live = 0; e->rpm = 0; e->want = 0; e->left = 0; e->st = 0;
+    }
 }
 const DDV8State *dd_v8_state(void) { return s.on ? &s.out : NULL; }
 

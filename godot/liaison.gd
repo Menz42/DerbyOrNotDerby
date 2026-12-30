@@ -1,5 +1,4 @@
 class_name Liaison extends Node
-# Le jeu recompile tourne en arriere-plan, fenetre cachee ; il envoie chaque image ici (dd_link_plugin.c).
 signal message(d: PackedByteArray)
 signal perdu
 signal branche
@@ -16,7 +15,7 @@ func ouvrir() -> bool:
 		if srv.listen(PORT + i, "127.0.0.1") == OK: port = PORT + i; return true
 	return false
 
-func lancer(exe: String, disque := "") -> bool:      # le jeu, sans aucune fenetre a l'ecran
+func lancer(exe: String, disque := "") -> bool:
 	OS.set_environment("DD_LIAISON", str(port)); OS.set_environment("PSX_INTERNAL_RESOLUTION", "native"); OS.set_environment("PSX_GEOMETRY_CORRECTION", "0"); OS.set_environment("PSX_VSYNC", "0"); OS.set_environment("PSX_FREEZE_HEARTBEAT", "0")
 	pid = OS.create_process(exe, ["--no-launcher", "--hidden-window", "--renderer", "software", "--memcard-dir", sauvegardes()] + (["--disc", disque] if disque != "" else []))
 	return pid > 0
@@ -26,7 +25,7 @@ func sauvegardes() -> String:
 
 func fermer() -> void:
 	if tcp: tcp.disconnect_from_host(); tcp = null
-	for i in 30:      # le jeu enregistre la carte memoire et se ferme seul
+	for i in 30:
 		if pid <= 0 or not OS.is_process_running(pid): break
 		OS.delay_msec(50)
 	if pid > 0 and OS.is_process_running(pid): OS.kill(pid)
@@ -46,32 +45,42 @@ func _process(dt: float) -> void:
 		return
 	tcp.poll()
 	if tcp.get_status() != StreamPeerTCP.STATUS_CONNECTED: tcp = null; perdu.emit(); return
-	var n := tcp.get_available_bytes()
-	if n > 0: tampon.append_array(tcp.get_data(n)[1])
+	var t0 := Time.get_ticks_usec()
+	while Time.get_ticks_usec() - t0 < 12000:
+		var n := tcp.get_available_bytes()
+		if n <= 0: break
+		tampon.append_array(tcp.get_data(n)[1])
 	var p := 0
 	while p + 8 <= tampon.size():
-		if tampon.decode_u32(p) != 0x314C4444: tampon.clear(); tcp.disconnect_from_host(); return
+		if tampon.decode_u32(p) != 827081796: tampon.clear(); tcp.disconnect_from_host(); return
 		var t := tampon.decode_u32(p + 4)
 		if p + 8 + t > tampon.size(): break
 		message.emit(tampon.slice(p + 8, p + 8 + t)); p += 8 + t
 	if p > 0: tampon = tampon.slice(p)
 
-func dire(m: Array) -> void:      # 12 mots de 16 bits (dd_link_plugin.c, listen_godot)
+func dire(m: Array) -> void:
 	if tcp == null: return
 	var b := PackedByteArray(); b.resize(24)
 	for i in m.size(): b.encode_u16(2 * i, m[i])
 	tcp.put_data(b)
 
 const TOUCHES := {KEY_UP: 4, KEY_RIGHT: 5, KEY_DOWN: 6, KEY_LEFT: 7, KEY_P: 3, KEY_TAB: 0, KEY_ENTER: 14, KEY_KP_ENTER: 14, KEY_SPACE: 14, KEY_X: 14, KEY_C: 15, KEY_BACKSPACE: 13, KEY_S: 15, KEY_D: 12, KEY_A: 10, KEY_E: 11}
-var boutons := 0xFFFF
-var pilote := -1      # mode essai : boutons donnes par le script
-func clavier(course: bool) -> void:      # fleches, Entree / Espace = croix, C = carre, Retour = rond, D = triangle, P = Start
-	var b := 0xFFFF
+var boutons := 65535
+var sourd := false
+var passe := false
+func passer(oui: bool) -> void: passe = oui
+var pilote := -1
+func clavier(course: bool) -> void:
+	var b := 65535
+	if sourd:
+		if boutons != 65535: boutons = 65535; dire([1, boutons])
+		return
 	for k in TOUCHES:
 		if Input.is_key_pressed(k):
 			var n: int = TOUCHES[k]
-			if course and k == KEY_UP: n = 14          # en course : haut accelere, bas freine
+			if course and k == KEY_UP: n = 14
 			elif course and k == KEY_DOWN: n = 15
 			b &= ~(1 << n)
 	if pilote >= 0: b = pilote
+	if passe: b &= ~((1 << 14) | (1 << 3)); passe = false
 	if b != boutons: boutons = b; dire([1, b])

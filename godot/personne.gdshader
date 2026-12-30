@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap;
+#include "lumiere.gdshaderinc"
 // Photographes, commissaires, drapeaux, oiseaux. COLOR.r : matiere ; g : bras qui agite ; b : distance au mat.
 global uniform vec4 ambiance;
 uniform bool commissaire = false;
@@ -9,8 +10,10 @@ varying vec3 loc;
 varying float piece;
 varying float eclat;
 varying vec2 croix;
+varying flat vec4 lum;
 float h1(float x) { return fract(sin(x * 91.17) * 43758.5); }
 void vertex() {
+	{ float v; vec3 b; jour((MODEL_MATRIX * vec4(0.0, 0.9, 0.0, 1.0)).xyz, vec3(0.0), v, b); lum = vec4(b, v); }
 	qui = INSTANCE_CUSTOM; piece = floor(COLOR.r * 10.0 + 0.5); loc = VERTEX; eclat = 0.0; float r = qui.x * 40.0;
 	if (piece > 8.5) { VERTEX.y += abs(VERTEX.x) * sin(TIME * (8.0 + 3.0 * qui.x) + r) * 0.55; }
 	else if (piece > 7.5) {      // flash : une etoile, le temps d'une image ou deux
@@ -48,5 +51,10 @@ void fragment() {
 		BACKLIGHT = c * 0.5;
 	}
 	else { c = vec3(0.7); EMISSION = vec3(0.05); }
+	if (piece < 4.5 && !tribune) {      // plis et tissage, de pres
+		vec2 p = abs(NORMAL.z) > 0.5 ? loc.xy : loc.zy; float pr = clamp(1.4 - fwidth(p.x + p.y) * 60.0, 0.0, 1.0), k = sin(loc.y * 61.0 + sin(loc.x * 37.0 + r) * 2.0) * sin(loc.x * 43.0 + loc.z * 51.0 + r);
+		if (piece < 1.5) c *= 1.0 + 0.16 * k * pr; if (piece > 1.5 && piece < 2.5) { ROUGHNESS = 0.55; c *= 1.0 + 0.05 * k * pr; }
+	}
 	ALBEDO = c;
+	AO = lum.a; EMISSION += ALBEDO * lum.rgb;
 }

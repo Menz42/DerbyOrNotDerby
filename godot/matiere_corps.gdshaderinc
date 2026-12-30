@@ -1,4 +1,5 @@
 #include "commun.gdshaderinc"
+#include "lumiere.gdshaderinc"
 // La couleur vient toujours de la texture d'origine ; on ne regle que la facon dont elle prend la lumiere.
 uniform sampler2D orig : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D img : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -12,6 +13,10 @@ uniform float bitume = 0.0;      // enrobe : granulats, fissures, raccords
 uniform float beton = 0.0;      // murets : grain, salissures en bas, traces de pare-chocs
 uniform int terre = 0;          // 0 herbe, 1 sable, 2 eau
 uniform float gradins = 0.0;
+global uniform sampler2DArray details : repeat_enable, filter_linear_mipmap_anisotropic;      // roche, feuilles, brique, enduit, tole, bois...
+uniform float fine = -2.0;      // matiere fine du decor ; -1 : roche ou feuilles selon la couleur ; -2 : aucune
+uniform float maille = 3.0;
+uniform float vigueur = 0.5;
 global uniform sampler2D foule : filter_linear_mipmap;
 global uniform vec4 ambiance;
 global uniform vec2 centre;     // tribunes : de vrais rangs de spectateurs
@@ -20,6 +25,7 @@ uniform float feux = 0.0;        // feux arriere
 uniform float hausse = 0.0;     // le bitume passe au-dessus de l'herbe (meme hauteur dans le jeu)
 uniform float feu_bas = 25.0;     // les feux sont au-dessus de cette ligne de texture
 uniform vec4 trou = vec4(0.0);   // passage de roue ouvert : centre et demi-axes, en pixels de texture
+uniform float envers = 0.0;      // panneau de carrosserie arrache : l'interieur est nu
 uniform float tole = 0.0;        // les traits du dessin (portes, capot) creusent un peu la tole
 float seg2(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
 varying vec3 monde;
@@ -28,6 +34,7 @@ void vertex() {
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 void fragment() {
+	if (cache_vue(monde, CAMERA_POSITION_WORLD)) discard;
 	vec4 c = relief > 0.0 && lisse > 0.5 ? (bitume > 0.0 ? texture(img, UV) : vec4(1.0)) : deux(img, orig, UV);
 	vec2 px = UV * vec2(textureSize(orig, 0));
 #ifdef TROUS
@@ -48,6 +55,20 @@ void fragment() {
 			NORMAL = normalize(NORMAL - T * g.x - B * g.y);
 		}
 	}
+	vec3 dfin = vec3(0.5); vec2 sfin = vec2(0.0); vec3 ndf = vec3(0.0);
+	if (fine > -1.5 && lisse > 0.5) {      // ce que l'image de 1995 ne pouvait pas montrer : la vraie matiere, a l'echelle du monde
+		vec3 n = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, an = abs(n); vec2 p = an.y > 0.75 ? monde.xz : an.x > an.z ? vec2(monde.z, -monde.y) : vec2(monde.x, -monde.y); vec2 q = p / maille;
+		if (fine < 0.0) {
+			vec3 r = texture(details, vec3(q, 0.0)).rgb, f = texture(details, vec3(q * 1.9 + 0.3, 1.0)).rgb, r2 = texture(details, vec3(q.yx * 4.7, 0.0)).rgb, f2 = texture(details, vec3(q.yx * 6.1, 1.0)).rgb;
+			vec2 jj = (mix(r.rg, f.rg, 0.5) - 0.5) * 5.0 / vec2(textureSize(orig, 0)); vec4 net = deux(img, orig, UV + jj); vec3 large = textureLod(img, UV + jj, 2.6).rgb; c = vec4(mix(large, net.rgb, 0.42), net.a);
+			float vert = smoothstep(-0.10, 0.14, (large.g - large.r) / (large.g + large.r + 0.02) + 0.05); dfin = mix(r, f, vert); vec3 d2 = mix(r2, f2, vert); sfin = (dfin.rg - 0.5) * 1.5 + (d2.rg - 0.5) * 0.8;
+			c.rgb *= (0.18 + 1.64 * dfin.b) * (0.50 + 1.0 * d2.b);
+		} else {
+			dfin = texture(details, vec3(q, fine)).rgb; vec3 d2 = texture(details, vec3(q.yx * 3.3 + 0.2, fine == 2.0 ? 3.0 : fine)).rgb; sfin = ((dfin.rg - 0.5) + (d2.rg - 0.5) * 0.5) * vigueur;
+			c.rgb = mix(c.rgb, uni(img, UV, c.rgb), 0.85) * mix(vec3(1.0), vec3((0.30 + 1.40 * dfin.b) * (0.72 + 0.56 * d2.b)), vigueur);
+		}
+		ndf = an.y > 0.75 ? vec3(sfin.x, 0.0, sfin.y) : an.x > an.z ? vec3(0.0, -sfin.y, sfin.x) : vec3(sfin.x, -sfin.y, 0.0); NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(ndf, 0.0)).xyz);
+	}
 	ALBEDO = c.rgb;
 #ifdef TROUS
 	ALPHA = c.a; ALPHA_SCISSOR_THRESHOLD = 0.5;
@@ -59,10 +80,15 @@ void fragment() {
 		if (lisse > 0.5 && bitume > 0.0) {
 			vec4 a = texture(grain_bitume, m / 1.6), b = texture(grain_bitume_l, vec2(m.y, -m.x) / 5.3 + 0.37);
 			vec3 l = texture(grand, m / 24.0).rgb; float gros = l.g, us = smoothstep(0.35, 0.8, l.b), fis = l.r;
-			vec3 u = uni(img, UV, c.rgb); float moy = dot(u, vec3(0.33)); u = mix(vec3(moy), u, 0.55);
+			vec3 u = uni(img, UV, c.rgb); float moy = dot(u, vec3(0.33)); u = mix(vec3(moy), u, 0.55) + vec3(0.050, 0.047, 0.045) * smoothstep(0.13, 0.02, moy);      // un bitume tres sombre reste lisible a l'ombre
+			
 			pente = ((a.rg - 0.5) * 1.3 + (b.rg - 0.5) * 0.5) * (1.0 - 0.45 * us);
 			ALBEDO = u * (0.70 + 0.44 * gros) * (0.18 + 1.10 * a.b + 0.54 * b.b) * (1.0 - 0.5 * fis);
 			ROUGHNESS = clamp(rugosite - usure * us - 0.10 * (a.a - 0.4) + fis * 0.2, 0.25, 1.0); AO = 0.75 + 0.25 * smoothstep(0.0, 0.4, a.a); AO_LIGHT_AFFECT = 0.4;
+			float bo = bord_piste(m); if (bo >= 0.0) {      // la terre et les gravillons s'accumulent au bord
+				float nz = bruit(m * 1.7) * 0.5 + bruit(m * 5.3) * 0.3 + bruit(m * 19.0) * 0.2, te = smoothstep(0.42, 0.62, (1.0 - bo) * 1.15 + (nz - 0.5) * 0.75 + (a.b - 0.5) * 0.25);
+				vec4 gr = texture(grain_beton, m / 0.55); ALBEDO = mix(ALBEDO, poussiere * (0.35 + 1.1 * gr.b) * (0.75 + 0.5 * nz), te * 0.85); pente = mix(pente, (gr.rg - 0.5) * 1.6, te); ROUGHNESS = mix(ROUGHNESS, 0.98, te);
+			}
 		} else if (lisse > 0.5) {
 			float om = 1.0; ROUGHNESS = 0.92;
 			if (terre == 2) {
@@ -70,6 +96,9 @@ void fragment() {
 				ALBEDO = textureLod(img, UV, 4.0).rgb * 0.55; ROUGHNESS = 0.08; SPECULAR = 0.6;
 			} else if (terre == 1) ALBEDO = sable(calme(img, UV), m, pente, om);
 			else ALBEDO = herbe(calme(img, UV), m, pente, om);
+			float bo = terre == 2 ? 0.0 : bord_piste(m); if (bo > 0.01) {      // terre battue le long du bitume
+				float nz = bruit(m * 1.3 + 9.0) * 0.55 + bruit(m * 4.1) * 0.3 + bruit(m * 15.0) * 0.15, te = smoothstep(0.46, 0.66, bo * 1.35 + (nz - 0.5) * 0.9); vec4 gr = texture(grain_bitume, m / 0.9); ALBEDO = mix(ALBEDO, poussiere * (0.30 + 1.1 * gr.b) * (0.8 + 0.4 * nz), te * 0.9); pente = mix(pente, (gr.rg - 0.5) * 1.2, te); om = mix(om, 1.0, te);
+			}
 			AO = om; AO_LIGHT_AFFECT = 0.55;
 		} else pente = vec2(0.0);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n + vec3(pente.x, 0.0, pente.y)), 0.0)).xyz);
@@ -138,5 +167,13 @@ void fragment() {
 	if (feux > 0.0) {
 		float rouge = smoothstep(0.55, 0.80, c.r / (c.r + c.g + c.b + 0.004)) * smoothstep(0.03, 0.10, c.r) * step(px.y, feu_bas);
 		EMISSION = vec3(1.0, 0.06, 0.03) * sqrt(c.r) * rouge * feux; CLEARCOAT = 1.0;
+	}
+	if (envers > 0.5) { if (!FRONT_FACING) { float gr = bruit(px * 0.7) * 0.5 + bruit(px * 2.3) * 0.5; ALBEDO = vec3(0.035, 0.034, 0.033) * (0.6 + gr); ROUGHNESS = 0.75; METALLIC = 0.4; CLEARCOAT = 0.0; } }
+	if (lisse > 0.5) {      // lumiere calculee du circuit
+		float v, so; vec3 b, n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		if (relief > 0.0) {
+			jour_sol(monde.xz, v, b, so); float loin = smoothstep(78.0, 94.0, length(VERTEX)); ALBEDO *= mix(1.0, mix(0.42, 1.0, so), loin);
+		} else { if (!FRONT_FACING) n = n; jour(monde, n, v, b); v *= mix(0.62, 1.0, smoothstep(0.0, 0.9, monde.y)); }
+		AO *= v; EMISSION += ALBEDO * b;
 	}
 }

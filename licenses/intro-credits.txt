@@ -1,0 +1,53 @@
+DERBY OR NOT DERBY - INTRO : CREDITS
+
+Images : film fait dans Blender. Corps des pilotes et des spectateurs : MakeHuman (CC0). Voitures, casques, stade, ciel, feu et fumee : faits pour ce projet.
+Musique : creee pour ce projet.
+
+SONS (enregistrements reels, coupes et mixes pour ce film)
+Chocs, tole et verre : sound data of rallybench by @matthewabides, CC BY 4.0, https://github.com/matthewthedude/rallybench
+Accidents, debris, gravier : Freesound, CC0, liste dans https://github.com/plasmix2/rust_car_engine (assets/audio/CREDITS.md)
+Foule : godot-crowd-sound by joepio, Freesound, CC0, https://github.com/joepio/godot-crowd-sound
+Demarreur, ralentis et petarades : Freesound, CC0 : kyles (637184), tubbers (570800), craigsmith (675723)
+Effets de transition : game-sound-effects et media-cut-workbench-sounds-sfx (npm), CC0
+
+Autres enregistrements Freesound :
+- Wind singing in the mountain, some night cricket in background by felix.blume, CC0, https://freesound.org/people/felix.blume/sounds/165526/
+- Hooded Crow: Cawing by Mish7913, CC0, https://freesound.org/people/Mish7913/sounds/741366/
+- Hooded Crow: Panic Cawing by Mish7913, CC0, https://freesound.org/people/Mish7913/sounds/741365/
+- 1953 Studebaker Idle up to 6000rpm by lonemonk, CC BY 4.0, https://freesound.org/people/lonemonk/sounds/238847/
+- Chrysler Start and Idle (Exhaust perspective) by lonemonk, CC BY 4.0, https://freesound.org/people/lonemonk/sounds/240671/
+- Bat Hit Against Wall.wav by Kane53126, CC0, https://freesound.org/people/Kane53126/sounds/257929/
+- Stick-Swoosh Whoosh  by Hitrison, CC BY 4.0, https://freesound.org/people/Hitrison/sounds/216675/
+- Knife Stab.wav by Mixedupmoviestuff, CC0, https://freesound.org/people/Mixedupmoviestuff/sounds/179222/
+- Hitting in a Face by florianreichelt, CC0, https://freesound.org/people/florianreichelt/sounds/460509/
+- Face Punch, Body Impact, 4x by Kinoton, CC0, https://freesound.org/people/Kinoton/sounds/503277/
+- Whoosh by qubodup, CC0, https://freesound.org/people/qubodup/sounds/60013/
+- swosh-22.flac by qubodup, CC0, https://freesound.org/people/qubodup/sounds/60009/
+- Fire Auto - car on fire by florianreichelt, CC0, https://freesound.org/people/florianreichelt/sounds/563765/
+- Explosion with debris - authentic. 4kg TNT by sidohzen, CC0, https://freesound.org/people/sidohzen/sounds/165808/
+- Blast.wav by Benboncan, CC BY 4.0, https://freesound.org/people/Benboncan/sounds/73005/
+- USAT BOMB.wav by sandyrb, CC BY 4.0, https://freesound.org/people/sandyrb/sounds/35643/
+- R27-25-Large Fire Burning.wav by craigsmith, CC0, https://freesound.org/people/craigsmith/sounds/483318/
+- transformer at night.wav by ideaph, CC0, https://freesound.org/people/ideaph/sounds/641208/
+- etincelle-spark.wav by therover, CC0, https://freesound.org/people/therover/sounds/549878/
+- G32-16-Steady Sparks.wav by craigsmith, CC0, https://freesound.org/people/craigsmith/sounds/438500/
+- Bricks, stones, tumble, rockslide by nebulousflynn, CC BY 4.0, https://freesound.org/people/nebulousflynn/sounds/234360/
+- Metallic Groan by hinchinbrook, CC0, https://freesound.org/people/hinchinbrook/sounds/496836/
+- S35-22 Steel girders wrench and tear; creaking metal.wav by craigsmith, CC0, https://freesound.org/people/craigsmith/sounds/675486/
+- Bending Metal by NachtmahrTV, CC0, https://freesound.org/people/NachtmahrTV/sounds/556714/
+- ANI Big Pipe Hit by ani_music, CC0, https://freesound.org/people/ani_music/sounds/244983/
+- Big falling debris (crash) by xkeril, CC0, https://freesound.org/people/xkeril/sounds/703247/
+- Scrap metal dropping / crashing by SamsterBirdies, CC0, https://freesound.org/people/SamsterBirdies/sounds/587443/
+- Big Structure Collision Heard from Inside by Osvoldon, CC0, https://freesound.org/people/Osvoldon/sounds/653294/
+- Hot air balloon burner by YannSauvin, CC0, https://freesound.org/people/YannSauvin/sounds/778358/
+- gas vuur dakwerken gasbrander luchtballon.wav by NickPeeters, CC0, https://freesound.org/people/NickPeeters/sounds/243763/
+- 180727 Thunder, med rolling, rain, mono STRATFORD.flac by TRP, CC0, https://freesound.org/people/TRP/sounds/572432/
+- Dry storm thunders by fran_marenco, CC0, https://freesound.org/people/fran_marenco/sounds/796529/
+- Thunder in the tropical forest of Gran Sabana (Venezuela). by felix.blume, CC0, https://freesound.org/people/felix.blume/sounds/376828/
+- 20150712_car.hazard.warning.flashers.wav by dobroide, CC BY 4.0, https://freesound.org/people/dobroide/sounds/315731/
+- 412_swh.wav by Mihacappy, CC0, https://freesound.org/people/Mihacappy/sounds/879619/
+- Car Trunk, Open Close, Interior by Kinoton, CC0, https://freesound.org/people/Kinoton/sounds/397685/
+- Car Bonnet (hood) Open/Close (exterior perspective) by iainmccurdy, CC BY 4.0, https://freesound.org/people/iainmccurdy/sounds/643124/
+- ignition turn car start.wav by greatsoundstube, CC0, https://freesound.org/people/greatsoundstube/sounds/629313/
+- 1970 VW Bug Engine Cranking 2.wav by bowlingballout, CC0, https://freesound.org/people/bowlingballout/sounds/579213/
+- 1983 Volvo 245 starter engagement failure + successful start by nissse, CC0, https://freesound.org/people/nissse/sounds/322974/
